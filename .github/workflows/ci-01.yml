@@ -7,12 +7,17 @@ on:
     branches: [main]
 
 jobs:
-  test:
+  test-and-validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install --upgrade pip fastapi httpx pydantic pytest
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - run: python -m pip install --upgrade pip -r requirements.txt
       - run: PYTHONPATH=. python -m pytest -v tests/test_01_isolation.py
+      - run: terraform -chdir=terraform fmt -check -recursive
+      - run: terraform -chdir=terraform init -backend=false && terraform -chdir=terraform validate
