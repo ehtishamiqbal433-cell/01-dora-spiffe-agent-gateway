@@ -1,0 +1,11 @@
+apiVersion: spire.spiffe.io/v1alpha1
+kind: ClusterSPIFFEID
+metadata:
+  name: dora-ni01-coding-agent
+spec:
+  spiffeName: "spiffe://eu-bank.dora/ns/ai-coding/sa/coding-agent-01"
+  ttl: "1h"
+  workloadSelector:
+    k8s:
+      ns: ["ai-coding"]
+      sa: ["coding-agent-01"]
