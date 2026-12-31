@@ -1,7 +1,13 @@
+import hashlib
+import re
+from pathlib import Path
+import sys
 from fastapi.testclient import TestClient
-from gateway.agent_gateway import app
+from gateway.agent_gateway import GatewayDecision, app
+from gateway.ledger_bridge import build_mldsa_ledger_payload
 
 client = TestClient(app)
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def test_healthz():
@@ -69,3 +75,52 @@ def test_allows_valid_spiffe_and_deterministic_receipt():
     assert r1["allowed"] is True
     assert r1["reason"] == "ALLOWED_WITHIN_PAB"
     assert r1["dora_audit_sha256"] == r2["dora_audit_sha256"]
+
+
+def test_ledger_bridge_matches_ni04_schema():
+    decision = GatewayDecision(
+        allowed=True,
+        reason="ALLOWED_WITHIN_PAB",
+        latency_ms=4.25,
+        within_sla=True,
+        receipt_version="dora-art12-receipt-v1",
+        dora_audit_sha256="a" * 64,
+    )
+    pk_material = b"mldsa-65-public-key-fixture"
+    sig_b64 = "bWwtZHNhLTY1LXNpZ25hdHVyZS1maXh0dXJlLTAwMQ=="
+
+    envelope = build_mldsa_ledger_payload(
+        decision=decision,
+        prev_entry_sha3_256="0" * 64,
+        signature_b64=sig_b64,
+        public_key_material=pk_material,
+    )
+
+    required_keys = {
+        "ledger_id",
+        "prev_entry_sha3_256",
+        "actor_id",
+        "event_type",
+        "payload",
+        "signature_algorithm",
+        "signature_b64",
+        "public_key_fingerprint_sha3_256",
+    }
+    assert required_keys.issubset(envelope.keys())
+    assert envelope["ledger_id"]
+    assert HEX64_RE.match(envelope["prev_entry_sha3_256"])
+    assert envelope["signature_algorithm"] in {"ML-DSA-65", "ML-DSA-87"}
+    assert HEX64_RE.match(envelope["public_key_fingerprint_sha3_256"])
+    assert envelope["public_key_fingerprint_sha3_256"] == hashlib.sha3_256(pk_material).hexdigest()
+    assert envelope["payload"]["dora_audit_sha256"] == decision.dora_audit_sha256
+
+    ni04_repo = Path("/workspaces/04-post-quantum-mldsa-ledgers")
+    if ni04_repo.exists():
+        sys.path.insert(0, str(ni04_repo))
+        try:
+            from ledger.mldsa_ledger import LedgerEntryRequest
+
+            parsed = LedgerEntryRequest(**envelope)
+            assert parsed.signature_algorithm == "ML-DSA-65"
+        finally:
+            sys.path.remove(str(ni04_repo))
